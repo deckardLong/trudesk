@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /*
- * DEMO: TỰ ĐỘNG TRẢ LỜI EMAIL bằng model LOCAL trong Ollama (mặc định qwen2.5:7b-instruct).
+ * DEMO: TỰ ĐỘNG TRẢ LỜI EMAIL bằng LLM theo AI_PROVIDER trong ai-agent/.env
+ *       (gemini = Gemini API, ollama = model local qwen2.5:7b-instruct, mock = luật từ khóa).
  *
  *   1. Người dùng gửi ticket (web hoặc email)
  *   2. AI (Ollama) triage + tìm KB + soạn trả lời -> qua cổng kiểm tra -> TỰ GỬI email cho người dùng
@@ -18,6 +19,7 @@ const path = require('path')
 const axios = require('axios')
 const nodemailer = require('nodemailer')
 
+require('../ai-agent/src/env').loadEnvFile() // AI_PROVIDER, GEMINI_API_KEY, GEMINI_MODEL...
 const { createAgent, makeEvent } = require('../ai-agent/src/bootstrap')
 const { load } = require('../ai-agent/src/config')
 const { MockCore } = require('../ai-agent/src/core/mockCore')
@@ -55,10 +57,15 @@ async function ollamaReady (cfg) {
 }
 
 async function main () {
+  // Provider theo AI_PROVIDER trong ai-agent/.env: gemini (cần GEMINI_API_KEY) | ollama | mock; --mock để ép mock
   const forceMock = process.argv.indexOf('--mock') !== -1
-  let config = load({ ...process.env, AI_PROVIDER: 'ollama' })
-  if (forceMock || !(await ollamaReady(config.ollama))) {
-    if (!forceMock) console.log(c.y(`Không thấy Ollama/model ${config.ollama.model} ở ${config.ollama.baseUrl} -> dùng provider mock.`))
+  const wanted = forceMock ? 'mock' : process.env.AI_PROVIDER || 'ollama'
+  let config = load({ ...process.env, AI_PROVIDER: wanted })
+  if (wanted === 'gemini' && !config.gemini.apiKey) {
+    console.log(c.y('Thiếu GEMINI_API_KEY trong ai-agent/.env -> dùng provider mock.'))
+    config = load({ ...process.env, AI_PROVIDER: 'mock' })
+  } else if (wanted === 'ollama' && !(await ollamaReady(config.ollama))) {
+    console.log(c.y(`Không thấy Ollama/model ${config.ollama.model} ở ${config.ollama.baseUrl} -> dùng provider mock.`))
     config = load({ ...process.env, AI_PROVIDER: 'mock' })
   }
 

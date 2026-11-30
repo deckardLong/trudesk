@@ -9,17 +9,18 @@
 |---|---|---|
 | Node.js 16 | `node -v` | Trudesk 1.2.11 chạy Node 16 |
 | Docker Desktop + container `trudesk-mongo` | `docker ps` | MongoDB 5, cổng 27017, cấu hình trong `config.yml` |
-| Ollama + model `qwen2.5:7b-instruct` | `ollama list` | Cổng 11434. Máy có GPU ≥ 4 GB VRAM thì nhanh hơn nhiều |
+| Khóa Gemini API (mặc định) | có `GEMINI_API_KEY` trong `ai-agent/.env` | Tạo miễn phí tại https://aistudio.google.com/apikey |
+| Ollama + `qwen2.5:7b-instruct` (tùy chọn) | `ollama list` | Chỉ cần khi dùng `AI_PROVIDER=ollama` (model chạy trên máy, cần GPU ≥ 4 GB VRAM) |
 | `npm install` đã chạy | có thư mục `node_modules/` | AI Agent dùng chung `node_modules` ở gốc repo |
 | Git | `git --version` | |
 
 Elasticsearch không bắt buộc (`config.yml` để trống `elasticsearch`).
 
-## 1. Chạy MongoDB và Ollama
+## 1. Chạy MongoDB
 
 ```powershell
 docker start trudesk-mongo
-ollama list                      # thấy qwen2.5:7b-instruct là được; Ollama chạy nền sau khi cài
+ollama list                      # chỉ khi dùng AI_PROVIDER=ollama
 ```
 
 ## 2. Chạy Trudesk Core (terminal 1)
@@ -73,9 +74,9 @@ AI chỉ dùng API v1 với header `accesstoken`. API v2 xác thực bằng JWT,
 `ai-agent/.env` cần có (đã có mẫu trong [ai-agent/.env.example](../ai-agent/.env.example)):
 
 ```ini
-AI_PROVIDER=ollama
-OLLAMA_MODEL=qwen2.5:7b-instruct
-OLLAMA_NUM_CTX=4096
+AI_PROVIDER=gemini
+GEMINI_API_KEY=<khóa từ Google AI Studio>
+GEMINI_MODEL=gemini-3.1-flash-lite
 CORE_MODE=http
 TRUDESK_URL=http://localhost:8118
 TRUDESK_AI_TOKEN=<token ở bước 4>
@@ -87,7 +88,20 @@ AI_AUDIT_LOG=logs/ai-audit.jsonl
 npm run ai-agent
 ```
 
-Thấy `[ai-agent] listening on :8200 | provider=ollama core=http kb=11 chunks` là chạy đúng. Mỗi sự kiện xử lý xong sẽ in một dòng, ví dụ `[ai-agent] ticket.created #1001 -> suggested, answer 42.3s`.
+Thấy `[ai-agent] listening on :8200 | provider=gemini core=http kb=11 chunks` là chạy đúng. Mỗi sự kiện xử lý xong sẽ in một dòng, ví dụ `[ai-agent] ticket.created #1001 -> suggested, answer 4.1s`.
+
+**Chọn model Gemini.** Đo trên 8 ticket mẫu có nhãn (`npm run ai-agent:eval`), cùng một khóa miễn phí:
+
+| Model | Loại | Ưu tiên | Nhóm | 8 ticket | Ghi chú |
+|---|---|---|---|---|---|
+| **gemini-3.1-flash-lite** (mặc định) | 88% | 88% | 100% | 12 giây | Nhận đúng ca Critical |
+| gemini-3.8-flash | 88% | 88% | 100% | 91 giây | Chính xác ngang, chậm gấp ~8 lần vì model "suy nghĩ" thêm |
+| gemini-3.5-flash-lite | 88% | 75% | 100% | 10 giây | Nhầm ca Critical thành High, không dùng |
+| qwen2.5:7b (Ollama, để so sánh) | 75% | 88% | 100% | ~2 phút | |
+
+Không dùng tên "latest" như `gemini-flash-lite-latest`: Google có thể đổi model phía sau mà không báo. Đổi model: sửa `GEMINI_MODEL` rồi chạy lại eval để so sánh. Danh sách model khóa của bạn dùng được lấy bằng `GET https://generativelanguage.googleapis.com/v1beta/models` với header `x-goog-api-key`.
+
+Gói miễn phí có giới hạn request mỗi phút/ngày (Google thay đổi theo thời gian, xem trong AI Studio). Một ticket dùng 2–3 request. Bị giới hạn (429) thì AI Agent tự chờ rồi thử lại. Lưu ý quyền riêng tư: dữ liệu gửi qua gói miễn phí có thể được Google dùng để cải thiện sản phẩm, xem điều khoản trước khi dùng với dữ liệu thật; AI Agent vẫn che thông tin cá nhân trước khi gửi.
 
 ## 6. Thử hệ thống
 
@@ -132,7 +146,7 @@ Thấy `[ai-agent] listening on :8200 | provider=ollama core=http kb=11 chunks` 
 ## 7. Chạy thử không cần Trudesk / MongoDB
 
 ```powershell
-npm run test:unit                       # 64 test
+npm run test:unit                       # 72 test
 npm run demo:auto-reply                 # AI tự trả lời với Ollama thật, dữ liệu mock
 npm run demo:e2e                        # agent duyệt nháp, thông báo web + email (mock)
 node demo/send-real-email.js --to <email>   # gửi 1 email thật qua Gmail (GMAIL_USER, GMAIL_APP_PASSWORD trong ai-agent/.env)
@@ -181,7 +195,11 @@ AI chỉ trả lời được các chủ đề có trong kho tri thức mẫu (`
 | Tạo ticket xong terminal 2 không in gì | Core chạy thiếu `AI_AGENT_WEBHOOK_URL`, hoặc AI Agent chưa chạy | Kiểm tra dòng `[aiEventPublisher] forwarding…` ở terminal 1; Core log `not delivered` nghĩa là AI Agent chưa chạy |
 | AI nhận 401 khi gọi Trudesk | Token sai, hoặc tài khoản AI bị khóa/xóa | Tạo lại token (bước 4) |
 | Core nhận 401 từ `/events` | `AI_AGENT_WEBHOOK_SECRET` (Core) khác `AI_WEBHOOK_SECRET` (AI) | Đặt hai giá trị giống nhau rồi khởi động lại cả hai |
-| `-> skipped (network)` hoặc `timeout` | Ollama chưa chạy, hoặc model quá chậm | `ollama list`; giữ `OLLAMA_NUM_CTX=4096` |
+| `-> skipped (rate_limit)` | Hết hạn mức gói miễn phí Gemini (429) | Hàng đợi tự thử lại sau vài giây; hết hạn mức ngày thì chờ sang ngày hoặc đổi model khác trong `GEMINI_MODEL` |
+| `-> skipped (auth)` hoặc `(bad_request)` với Gemini | Sai `GEMINI_API_KEY`, hoặc tên model không còn hỗ trợ | Kiểm tra khóa trong AI Studio; đổi `GEMINI_MODEL` |
+| `Không khởi động được: AI_PROVIDER="…" không hợp lệ` | Gõ sai tên provider | Dùng `gemini`, `ollama`, `claude` hoặc `mock` |
+| `-> skipped (network)` hoặc `timeout` | Ollama chưa chạy / model quá chậm; hoặc mất mạng khi dùng Gemini | `ollama list`, giữ `OLLAMA_NUM_CTX=4096`; kiểm tra Internet |
+| Ticket tạo ra nhưng AI không trả lời, terminal 2 không in gì | AI Agent bị khởi động lại khi đang xử lý (hàng đợi nằm trong RAM nên mất việc dở) | Tạo lại ticket; tránh khởi động lại AI Agent khi đang có ticket chờ |
 | Ticket chỉ nhận "Đã tiếp nhận yêu cầu" | Không qua 9 cổng: không có tài liệu khớp, Critical, Service Request… | Xem `logs/ai-audit.jsonl`, dòng `"kind":"auto_reply"`, trường `failed` |
 | `set status Pending: status … không tồn tại` (audit) | Tên trạng thái khác `Open` / `Pending` / `Closed` | Sửa `AI_AUTO_REPLY_PENDING_STATUS`… trong `ai-agent/.env` |
 | Không có email | Mailer tắt; đang chạy chế độ `mock`; email gửi sau 60 giây gộp tin; người nhận chọn kênh `web` | Kiểm tra Settings → Mailer, biến `TICKET_NOTIFY_MAIL_MODE`, thư mục `logs/mock-mailbox/` |

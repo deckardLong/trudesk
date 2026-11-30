@@ -73,6 +73,7 @@ async function draftReply (llm, { ticket, contexts, meta }) {
     'Chỉ dùng thông tin trong <context>. Ghi mã nguồn trong ngoặc vuông, ví dụ [KB-101] hoặc [#980], và liệt kê trong citations.',
     'Nếu <context> không đủ để giải quyết, hãy hỏi thêm thông tin và đặt confidence thấp.',
     'Xưng "IT", gọi người dùng là "anh/chị". Mở đầu "Chào anh/chị,". Không ký tên.',
+    'Trình bày các bước thành danh sách đánh số, mỗi bước một dòng riêng (xuống dòng bằng \\n).',
     'Chỉ hướng dẫn các bước người dùng tự làm; không nói IT đã hoặc sẽ thực hiện thao tác nào.',
     'Không nhắc lại số điện thoại, email hay các nhãn như [PHONE_1], [EMAIL_1]. Không bao giờ hỏi mật khẩu.',
     DATA_NOTE
@@ -94,7 +95,23 @@ async function draftReply (llm, { ticket, contexts, meta }) {
   // Không chấp nhận trích nguồn bịa: mọi citation phải có trong context.
   const known = new Set(contexts.map(c => c.refId))
   json.citations = json.citations.filter(c => known.has(c))
+  json.draft = formatDraft(json.draft)
   return json
+}
+
+/**
+ * Model trả JSON thường dồn cả bản nháp vào một dòng ("1. … 2. … 3. …"), khó đọc trong email.
+ * Chỉ khi bản nháp KHÔNG có xuống dòng: tách lời chào và mỗi bước đánh số (1-19) ra dòng riêng.
+ * Không đụng tới số như "lỗi 809." hay "phiên bản 5.2" (chỉ tách khi có " 1. " và số bước nhỏ).
+ */
+function formatDraft (text) {
+  let t = String(text || '').trim()
+  if (/\n/.test(t) || !/(^|\s)1\.\s/.test(t)) return t
+  t = t.replace(/^(Chào anh\/chị,)\s*(\S)/, (m, hello, first) => `${hello}\n\n${first.toUpperCase()}`)
+  t = t.replace(/\s+(?=(?:1\d|[1-9])\.\s)/g, '\n')
+  // Câu kết sau bước cuối ("Nếu …") xuống đoạn mới
+  t = t.replace(/(\n(?:1\d|[1-9])\.\s[^\n]*?[.!?])\s+(Nếu [^\n]*)$/, '$1\n\n$2')
+  return t
 }
 
 async function summarize (llm, { thread, meta }) {
@@ -123,4 +140,4 @@ async function classifyFollowUp (llm, { aiAnswer, userText, meta }) {
   return assertValid(followUpSchema, res.json)
 }
 
-module.exports = { triage, dedup, draftReply, summarize, classifyFollowUp }
+module.exports = { triage, dedup, draftReply, summarize, classifyFollowUp, formatDraft }

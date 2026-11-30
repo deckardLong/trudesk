@@ -6,6 +6,10 @@
 const { MockProvider } = require('./providers/mockProvider')
 
 function createProvider (config) {
+  if (config.provider === 'gemini') {
+    const { GeminiProvider } = require('./providers/geminiProvider')
+    return new GeminiProvider(config.gemini)
+  }
   if (config.provider === 'ollama') {
     const { OllamaProvider } = require('./providers/ollamaProvider')
     return new OllamaProvider(config.ollama)
@@ -14,7 +18,9 @@ function createProvider (config) {
     const { ClaudeProvider } = require('./providers/claudeProvider')
     return new ClaudeProvider({ model: config.model })
   }
-  return new MockProvider()
+  if (config.provider === 'mock' || !config.provider) return new MockProvider()
+  // Không lặng lẽ chuyển sang mock: gõ sai AI_PROVIDER thì phải báo ngay khi khởi động
+  throw new Error(`AI_PROVIDER="${config.provider}" không hợp lệ (dùng: gemini | ollama | claude | mock)`)
 }
 
 class LLMClient {

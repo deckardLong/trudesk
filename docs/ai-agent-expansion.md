@@ -1,7 +1,7 @@
 # Kiến trúc và luồng hệ thống sau mở rộng: AI Agent, trả lời tự động, thông báo web + email
 
-> **Phạm vi:** những gì đã được xây dựng trên nền Trudesk 1.2.11 so với [system-architecture.md](system-architecture.md): AI Agent Service (hiện thực [ai-agent-diagrams.md](ai-agent-diagrams.md)), **trả lời email tự động bằng model local (Ollama)**, và **thông báo phản hồi ticket qua web + email**, kể cả khi người dùng trả lời ngược lại bằng email.
-> **Trạng thái:** chạy được bằng mock data; đã chạy thật với Ollama (`qwen2.5:7b-instruct`) và gửi thật qua SMTP Gmail. Phần nối vào MongoDB thật chưa được chạy thử (mục 10).
+> **Phạm vi:** những gì đã được xây dựng trên nền Trudesk 1.2.11 so với [system-architecture.md](system-architecture.md): AI Agent Service (hiện thực [ai-agent-diagrams.md](ai-agent-diagrams.md)), **trả lời email tự động bằng LLM (Gemini API mặc định, hoặc model local qua Ollama)**, và **thông báo phản hồi ticket qua web + email**, kể cả khi người dùng trả lời ngược lại bằng email.
+> **Trạng thái:** chạy được bằng mock data; đã chạy thật với Gemini (`gemini-3.1-flash-lite`) và Ollama (`qwen2.5:7b-instruct`), gửi thật qua SMTP Gmail. Phần nối vào MongoDB thật chưa được chạy thử (mục 10).
 > **Quy ước màu sơ đồ** (giữ như tài liệu gốc): xanh dương = Trudesk Core, tím = AI Agent, cam = hệ thống ngoài, xanh lá = thành phần mới; hình trụ = nơi lưu dữ liệu.
 
 ---
@@ -11,7 +11,7 @@
 | # | Thay đổi | Nằm ở | Ghi chú |
 |---|---|---|---|
 | 1 | **AI Agent Service**: che PII, phân loại (triage), tìm ticket trùng, RAG soạn trả lời, tóm tắt, guardrails, audit | `ai-agent/` (service riêng) | Hiện thực sơ đồ 1–6 của ai-agent-diagrams.md |
-| 2 | **Trả lời tự động** cho người dùng khi qua đủ 9 cổng kiểm tra; hiểu phản hồi của người dùng để đóng ticket hoặc chuyển nhân viên | `ai-agent/src/autoreply/` | Model chạy local qua Ollama |
+| 2 | **Trả lời tự động** cho người dùng khi qua đủ 9 cổng kiểm tra; hiểu phản hồi của người dùng để đóng ticket hoặc chuyển nhân viên | `ai-agent/src/autoreply/` | Gemini API (mặc định) hoặc Ollama |
 | 3 | **Ticket Reply Notifier**: báo phản hồi qua web (chuông + Socket.io) và email (gộp tin, chống trùng, thử lại) | `src/notifications/ticketReply/` | Thay luồng thông báo cũ trong `events.js` |
 | 4 | **Trả lời bằng email**: Reply-To có chữ ký, thư trả lời thành comment trong ticket | `mailCheck.js` + `inboundReply.js` | Trước đây mọi thư đến đều tạo ticket mới |
 | 5 | **Icon email** lấy từ bộ Material Design Icons có sẵn của Trudesk, vẽ thành PNG nhúng | `icons.js` | Không tải ảnh từ web, không emoji |
@@ -51,7 +51,8 @@ flowchart LR
         PL --- AUD[("Audit log")]
     end
     PL -- "HTTP: comment, note,<br/>đổi trạng thái (token AI)" --> WEB
-    PL -- "local HTTP" --> OL["Ollama<br/>qwen2.5:7b-instruct"]
+    PL -- "HTTPS (mặc định)" --> GM["Gemini API<br/>gemini-3.1-flash-lite"]
+    PL -. "local HTTP (tùy chọn)" .-> OL["Ollama<br/>qwen2.5:7b-instruct"]
 
     classDef core fill:#cfe2ff,stroke:#2b5ea7,color:#000
     classDef ai fill:#e2d9f3,stroke:#6f42c1,color:#000
@@ -60,14 +61,14 @@ flowchart LR
     class WEB,EM,MC core
     class RN,PUB new
     class AI,PL ai
-    class SMTP,OL ext
+    class SMTP,OL,GM ext
 ```
 
 **Nguyên tắc kiến trúc**
 
 1. **AI tách khỏi Core.** AI chỉ nhận sự kiện và gọi API bằng token của tài khoản dịch vụ `ai.assistant`, không đọc MongoDB. AI chậm hay chết thì ticket vẫn được tạo và xử lý bình thường: Core trả 201 ngay, sự kiện gửi bất đồng bộ với timeout 3 giây.
 2. **AI nói với người dùng như một nhân viên.** Câu trả lời tự động là một comment công khai của `ai.assistant`, nên đi qua đúng một đường thông báo (Notifier) như phản hồi của người thật. Không có đường gửi email riêng cho AI.
-3. **Dữ liệu không rời hạ tầng.** Model chạy local qua Ollama. PII bị che trước khi vào model, và bị bỏ hẳn khỏi kho tri thức.
+3. **Bảo vệ dữ liệu trước khi gửi model.** PII bị che trước khi vào model và bị bỏ hẳn khỏi kho tri thức. Mặc định dùng Gemini API để chạy được trên cloud không cần GPU (nội dung ticket đã che PII đi tới Google); cần dữ liệu không rời hạ tầng thì đổi `AI_PROVIDER=ollama`.
 4. **Mặc định an toàn.** Không qua đủ cổng thì không tự gửi, chỉ xác nhận tiếp nhận. Mỗi ticket AI chỉ tự trả lời 1 lần. Có nhân viên tham gia thì AI im lặng.
 
 ## 3. Hợp đồng giao tiếp Core ↔ AI Agent
@@ -150,7 +151,8 @@ flowchart TB
         CC["Core client<br/>httpCore / mockCore"]
         AU["Audit log (JSONL)"]
     end
-    LC["LLM Client"] --> OLL["ollamaProvider"]
+    LC["LLM Client"] --> GEM["geminiProvider"]
+    LC --> OLL["ollamaProvider"]
     LC --> CLA["claudeProvider"]
     LC --> MOC["mockProvider"]
 
@@ -165,7 +167,7 @@ flowchart TB
 
     classDef ai fill:#e2d9f3,stroke:#6f42c1,color:#000
     classDef new fill:#d1f2d9,stroke:#2f855a,color:#000
-    class SV,Q,PP,TR,DD,RG,RD,SM,GR,CC,AU,LC,OLL,CLA,MOC ai
+    class SV,Q,PP,TR,DD,RG,RD,SM,GR,CC,AU,LC,GEM,OLL,CLA,MOC ai
     class FU,AR,TP new
 ```
 
@@ -177,7 +179,7 @@ flowchart TB
 | Che PII | [piiMasker.js](../ai-agent/src/preprocess/piiMasker.js) | `mask` (có thể khôi phục cho nháp agent duyệt) và `dropTags` (bỏ hẳn: kho tri thức, đầu vào soạn trả lời) |
 | Skills | [skills/index.js](../ai-agent/src/skills/index.js) | Prompt đánh dấu nội dung ticket là dữ liệu (chống prompt injection); xưng "IT", gọi "anh/chị" |
 | RAG | [rag/](../ai-agent/src/rag/) | Kho vector bộ nhớ mô phỏng ES `dense_vector`; chỉ nạp bài KB `Published` |
-| LLM Client | [llmClient.js](../ai-agent/src/llm/llmClient.js) | `AI_PROVIDER=ollama` (mặc định khi chạy thật), `claude`, `mock` |
+| LLM Client | [llmClient.js](../ai-agent/src/llm/llmClient.js) | `AI_PROVIDER=gemini` (mặc định, [geminiProvider.js](../ai-agent/src/llm/providers/geminiProvider.js)), `ollama`, `claude`, `mock`; gõ sai tên thì báo lỗi khi khởi động |
 | Guardrails | [guardrails.js](../ai-agent/src/guardrails/guardrails.js), [schemas.js](../ai-agent/src/llm/schemas.js) | Hạn mức chi phí → JSON đúng schema → ngưỡng tin cậy |
 | Auto-reply | [policy.js](../ai-agent/src/autoreply/policy.js), [templates.js](../ai-agent/src/autoreply/templates.js) | Mục 5.2, 5.3 |
 
@@ -191,7 +193,7 @@ sequenceDiagram
     actor U as Người dùng
     participant C as Trudesk Core
     participant AI as AI Agent
-    participant OL as Ollama
+    participant OL as LLM (Gemini)
     participant N as Reply Notifier
 
     U->>C: Tạo ticket (web) hoặc gửi email (IMAP)
@@ -237,7 +239,7 @@ Phải qua **tất cả** mới tự gửi. Trượt một cổng thì gửi xá
 flowchart TD
     R([Người dùng trả lời: email hoặc web]) --> C1{"Comment cuối là của người dùng,<br/>AI đã gửi 'Trả lời tự động',<br/>chưa có nhân viên chen vào,<br/>chưa chuyển người / đóng?"}
     C1 -- Không --> S1(["AI không can thiệp<br/>(nhân viên xử lý; có thể tóm tắt ở mốc 4/8/12 comment)"])
-    C1 -- Có --> FC["AI phân loại phản hồi<br/>(Ollama, đầu vào đã che PII)"]
+    C1 -- Có --> FC["AI phân loại phản hồi<br/>(LLM, đầu vào đã che PII)"]
     FC -- "resolved, độ tin cậy ≥ 0.7" --> CL["Comment 'Đã đóng ticket'<br/>trạng thái Closed"]
     FC -- "not_resolved / wants_human /<br/>other / không chắc" --> HO["Comment 'Đã chuyển nhân viên xử lý'<br/>trạng thái Open<br/>Internal note: AI đã gợi ý gì, người dùng nói gì"]
     CL --> RE(["Trả lời lại trong 7 ngày → ticket mở lại (mục 5.7)"])
@@ -416,7 +418,7 @@ Sau khi sửa code giao diện cần build lại: `npm run webpackdist`, rồi k
 | Rủi ro | Biện pháp |
 |---|---|
 | Lộ PII ra model hoặc vào câu trả lời | Che PII trước khi gọi model. Kho tri thức và đầu vào soạn trả lời bỏ hẳn câu chứa PII. Nội dung tự gửi là bản còn che, và bị chặn nếu còn nhãn PII |
-| Model chạy ngoài hạ tầng | Ollama local; `claude` chỉ dùng khi chủ động cấu hình |
+| Nội dung ticket gửi tới nhà cung cấp LLM | Che PII trước khi gửi; mặc định Gemini API (gói miễn phí có thể dùng dữ liệu để cải thiện sản phẩm, xem điều khoản); cần giữ dữ liệu trong nhà thì dùng `AI_PROVIDER=ollama` |
 | Giả mạo webhook vào AI | HMAC-SHA256 trên body (`AI_AGENT_WEBHOOK_SECRET`) |
 | Chèn comment vào ticket người khác qua email | Reply-To ký HMAC + kiểm tra người gửi là người trong ticket |
 | Vòng lặp email (bot ↔ thư vắng mặt) | `Auto-Submitted` khi gửi; bỏ qua thư tự động khi nhận; AI trả lời tối đa 1 lần mỗi ticket |
@@ -438,7 +440,9 @@ Sau khi sửa code giao diện cần build lại: `npm run webpackdist`, rồi k
 | `TICKET_REPLY_MAILBOX` | Core | hộp IMAP | Hộp thư nhận thư trả lời |
 | `AI_AGENT_WEBHOOK_URL`, `AI_AGENT_WEBHOOK_SECRET` | Core | (tắt) | Đẩy sự kiện sang AI |
 | `AI_BOT_USERNAME` | Core | `ai.assistant` | Tài khoản dịch vụ của AI |
-| `AI_PROVIDER` | AI | `mock` | `ollama`, `claude`, `mock` |
+| `AI_PROVIDER` | AI | `mock` (trong code); `.env` mẫu: `gemini` | `gemini`, `ollama`, `claude`, `mock` |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | AI | (trống), `gemini-3.1-flash-lite` | Gemini API |
+| `GEMINI_MAX_RATE_LIMIT_WAIT_MS` | AI | `30000` | Chờ tối đa khi bị 429 (gói miễn phí) trước khi để hàng đợi thử lại |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | AI | `http://localhost:11434`, `qwen2.5:7b-instruct` | Model local |
 | `OLLAMA_NUM_CTX`, `OLLAMA_NUM_PREDICT`, `OLLAMA_TIMEOUT_MS` | AI | `4096`, `1024`, `180000` | Hiệu năng (mục 9) |
 | `AI_AUTO_REPLY`, `AI_AUTO_REPLY_TYPES`, `AI_AUTO_REPLY_BLOCKED_PRIORITIES` | AI | `true`, `Incident`, `Critical` | Trả lời tự động |
@@ -459,16 +463,26 @@ Khi dùng thật nên tạo **hộp thư riêng cho helpdesk** (vd `support@tenc
 Hướng dẫn chạy đầy đủ với Trudesk thật (MongoDB, tài khoản AI, token, SMTP, IMAP, xử lý sự cố): [run-guide.md](run-guide.md).
 
 ```bash
-npm run demo:auto-reply     # AI (Ollama) tự trả lời → người dùng phản hồi → đóng ticket / chuyển nhân viên
+npm run demo:auto-reply     # AI (theo AI_PROVIDER: Gemini/Ollama) tự trả lời → người dùng phản hồi → đóng ticket / chuyển nhân viên
 npm run demo:e2e            # AI gợi ý → agent duyệt nháp → thông báo web + email → reply email
 node demo/send-real-email.js --to <email> [--ticket 1047] [--dry-run] [--mock]
                             # gửi THẬT qua SMTP Gmail (GMAIL_USER, GMAIL_APP_PASSWORD trong ai-agent/.env)
-npm run ai-agent:eval       # bảng độ chính xác triage (AI_PROVIDER=ollama để đo model thật)
-npm run test:unit           # 64 test, không cần MongoDB
+npm run ai-agent:eval       # bảng độ chính xác triage (đọc AI_PROVIDER, GEMINI_MODEL từ ai-agent/.env)
+npm run test:unit           # 72 test, không cần MongoDB
 npm run ai-agent            # chạy AI Agent Service ở cổng 8200
 ```
 
 ## 9. Số liệu đo được và bài học từ model thật
+
+**Gemini API** (khóa miễn phí, 8 ticket mẫu có nhãn, `npm run ai-agent:eval`):
+
+| Model | Loại | Ưu tiên | Nhóm | 8 ticket | Demo trả lời tự động (10 lần gọi) |
+|---|---|---|---|---|---|
+| **gemini-3.1-flash-lite** (mặc định) | 88% | 88% | 100% | 12 giây | 12 giây, đúng cả 4 ca và 2 phản hồi |
+| gemini-3.8-flash | 88% | 88% | 100% | 91 giây | |
+| gemini-3.5-flash-lite | 88% | 75% | 100% | 10 giây | Nhầm ca Critical thành High |
+
+Model trả JSON thường dồn bản nháp thành một dòng ("1. … 2. …"); `formatDraft` trong [skills/index.js](../ai-agent/src/skills/index.js) tách mỗi bước một dòng.
 
 Đo trên máy phát triển: Ollama 0.40, `qwen2.5:7b-instruct` Q4, RTX 2070 4 GB VRAM.
 
@@ -523,6 +537,6 @@ npm run ai-agent            # chạy AI Agent Service ở cổng 8200
 | [src/socketio/socketEventConsts.js](../src/socketio/socketEventConsts.js) | Thêm `TICKETS_REPLY_NOTIFY`, `TICKETS_AI_SUGGESTION_UPDATE` |
 | `src/client/containers/Tickets/AISuggestionPanel.jsx`, `CommentNotePartial.jsx`, `SingleTicketContainer.jsx`, `src/client/containers/Profile/index.jsx`, `src/client/lib/aiReply.js`, `src/client/lib/socket/ticketSocketEvents.jsx` | Giao diện (mục 6b); bản build nằm ở `public/js/` |
 
-**AI Agent Service** (`ai-agent/`): `src/server.js`, `src/env.js`, `src/queue/`, `src/pipeline.js`, `src/bootstrap.js`, `src/config.js`, `src/preprocess/`, `src/skills/`, `src/rag/`, `src/llm/` (providers `ollama`, `claude`, `mock`), `src/guardrails/`, `src/autoreply/`, `src/core/` (`httpCore`, `mockCore`), `src/audit/`; `mock-data/`; `scripts/eval.js`; `test/`.
+**AI Agent Service** (`ai-agent/`): `src/server.js`, `src/env.js`, `src/queue/`, `src/pipeline.js`, `src/bootstrap.js`, `src/config.js`, `src/preprocess/`, `src/skills/`, `src/rag/`, `src/llm/` (providers `gemini`, `ollama`, `claude`, `mock`), `src/guardrails/`, `src/autoreply/`, `src/core/` (`httpCore`, `mockCore`), `src/audit/`; `mock-data/`; `scripts/eval.js`; `test/`.
 
-**Demo và test**: `demo/e2e-auto-reply-ollama.js`, `demo/e2e-ai-reply-notify.js`, `demo/send-real-email.js`, `demo/mock-data/`, `test/unit/ticketReply.js`, `test/unit/aiSuggestions.js`, `ai-agent/test/`.
+**Demo và test**: `demo/e2e-auto-reply-ollama.js`, `demo/e2e-ai-reply-notify.js`, `demo/send-real-email.js`, `demo/mock-data/`, `test/unit/ticketReply.js`, `test/unit/aiSuggestions.js`, `ai-agent/test/` (gồm `gemini.test.js`, HTTP giả, không tốn hạn mức).

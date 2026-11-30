@@ -9,9 +9,18 @@ function num (v, d) {
 
 function load (env = process.env) {
   return {
-    // 'mock' = luật từ khóa, không gọi mạng | 'ollama' = model local | 'claude' = Claude API
+    // 'mock' = luật từ khóa | 'gemini' = Gemini API | 'ollama' = model local | 'claude' = Claude API
     provider: env.AI_PROVIDER || 'mock',
     model: env.AI_MODEL || 'claude-opus-5-5',
+    // Gemini API (Google AI Studio). Chọn model: xem docs/run-guide.md
+    gemini: {
+      apiKey: (env.GEMINI_API_KEY || '').trim(),
+      model: env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
+      timeoutMs: num(env.GEMINI_TIMEOUT_MS, 60000),
+      maxOutputTokens: num(env.GEMINI_MAX_OUTPUT_TOKENS, 4096),
+      thinkingLevel: env.GEMINI_THINKING_LEVEL || '',
+      maxRateLimitWaitMs: num(env.GEMINI_MAX_RATE_LIMIT_WAIT_MS, 30000)
+    },
     ollama: {
       baseUrl: env.OLLAMA_URL || 'http://localhost:11434',
       model: env.OLLAMA_MODEL || 'qwen2.5:7b-instruct',

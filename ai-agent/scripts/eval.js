@@ -16,6 +16,7 @@
  */
 
 const path = require('path')
+require('../src/env').loadEnvFile() // AI_PROVIDER, GEMINI_API_KEY... từ ai-agent/.env (biến đặt sẵn trong shell được ưu tiên)
 const { createAgent } = require('../src/bootstrap')
 const skills = require('../src/skills')
 const { decideTriageFields } = require('../src/guardrails/guardrails')
