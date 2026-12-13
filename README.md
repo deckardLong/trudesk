@@ -16,6 +16,24 @@
 </p>
 <br />
 
+## Bản mở rộng AI Agent – Demo trực tuyến
+
+**Demo:** [https://trudesk-3n3f.onrender.com](https://trudesk-3n3f.onrender.com)
+
+> Demo chạy trên gói miễn phí của Render: service tự ngủ sau khoảng 15 phút không có truy cập, lần mở đầu tiên có thể chờ khoảng 1 phút. Gói này chặn SMTP nên thông báo qua email không hoạt động trên bản demo (thông báo trên web vẫn hoạt động).
+
+| Thành phần | Triển khai |
+|---|---|
+| Trudesk Core + AI Agent | Một Web Service trên Render (Node.js 16), giao tiếp qua `localhost` |
+| Cơ sở dữ liệu | MongoDB Atlas (cluster Free) |
+| Mô hình ngôn ngữ | Google Gemini API (`gemini-3.1-flash-lite`) |
+
+Tài liệu:
+- [Kiến trúc và luồng xử lý AI Agent](docs/ai-agent-expansion.md)
+- [Hướng dẫn chạy hệ thống trên máy](docs/run-guide.md)
+
+<br />
+
 ### Open Source Help Desk - Simply Organized.
 Quickly resolve issues & task with an easy-to-use solution. Built with one goal in mind, to keep work loads organized and simple. **This is the source for Trudesk Community Edition. For the more comprehensive, cloud-hosted version, please see Trudesk Cloud at <a href="http://trudesk.io">Trudesk.io</a>.**
 
